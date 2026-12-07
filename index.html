@@ -1,0 +1,1023 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>スライド時間記録タイマー</title>
+    <style>
+        :root {
+            color-scheme: light;
+            --background: #f3f5fa;
+            --surface: #fff;
+            --text: #17223a;
+            --muted: #52617a;
+            --border: #dce3ee;
+            --primary: #3854ce;
+            --primary-hover: #2944b6;
+            --danger: #a02f35;
+            --numbers: 'Cascadia Mono', 'Roboto Mono', Consolas, monospace;
+            --shadow: 0 10px 28px rgb(28 44 79 / 6%);
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            min-height: 100dvh;
+            background: var(--background);
+            color: var(--text);
+            font: 16px/1.5 'Noto Sans JP', 'Yu Gothic UI', Meiryo, system-ui, sans-serif;
+        }
+
+        h1, h2, p { margin: 0; }
+        button { font: inherit; }
+        [hidden], .slide-message:empty { display: none !important; }
+
+        .container {
+            width: min(100% - 48px, 1080px);
+            margin-inline: auto;
+            padding-block: 34px;
+        }
+
+        .container.has-slides { width: min(100% - 48px, 1440px); }
+
+        .app-header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px 24px;
+            margin-bottom: 22px;
+        }
+
+        .app-title {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-size: clamp(1.15rem, 2.7vw, 1.5rem);
+            line-height: 1.3;
+        }
+
+        .app-icon {
+            position: relative;
+            display: grid;
+            flex: none;
+            place-items: center;
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            background: var(--primary);
+        }
+
+        .app-icon::before {
+            content: '';
+            width: 17px;
+            height: 17px;
+            border: 2px solid white;
+            border-radius: 50%;
+        }
+
+        .app-icon::after {
+            content: '';
+            position: absolute;
+            top: 14px;
+            left: 19px;
+            width: 5px;
+            height: 6px;
+            border: solid white;
+            border-width: 0 0 2px 2px;
+        }
+
+        .slide-tools, .log-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .slide-message {
+            flex: 0 0 100%;
+            color: var(--muted);
+            font-size: .85rem;
+            overflow-wrap: anywhere;
+        }
+
+        .slide-message[data-error="true"] { color: var(--danger); }
+
+        .workspace {
+            display: grid;
+            grid-template-areas: 'timer log';
+            grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+            gap: 20px;
+        }
+
+        .has-slides .workspace {
+            grid-template-areas: 'preview timer' 'preview log';
+            grid-template-columns: minmax(0, 1fr) clamp(318px, 35vw, 410px);
+            grid-template-rows: auto 1fr;
+            align-items: start;
+        }
+
+        .timer-panel, .log-container, .slide-preview {
+            min-width: 0;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            box-shadow: var(--shadow);
+        }
+
+        .timer-panel { grid-area: timer; }
+
+        .timer-card {
+            padding: 20px 24px 23px;
+            border-radius: 17px 17px 0 0;
+            background: #182540;
+            color: #fff;
+        }
+
+        .timer-heading, .panel-heading {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px 12px;
+            flex-wrap: wrap;
+        }
+
+        .timer-heading {
+            padding-bottom: 14px;
+            border-bottom: 1px solid #394862;
+        }
+
+        .status-indicator {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            color: #dce6f9;
+            background: #30405c;
+            font-size: .8rem;
+            font-weight: 700;
+        }
+
+        .status-indicator::before {
+            content: '';
+            width: 7px;
+            height: 7px;
+            border-radius: 100%;
+            background: currentColor;
+        }
+
+        .status-recording { color: #a6f1cf; background: #214638; }
+        .status-paused { color: #ffe0a8; background: #594426; }
+
+        .current-page {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            color: #c3cfe4;
+            font-size: .8rem;
+        }
+
+        .current-page strong {
+            color: #fff;
+            font: 700 1.1rem var(--numbers);
+        }
+
+        .time-group { margin-top: 16px; }
+
+        .label {
+            display: block;
+            margin-bottom: 4px;
+            color: #c3cfe4;
+            font-size: .85rem;
+        }
+
+        .main-time, .sub-time {
+            color: #fff;
+            font-family: var(--numbers);
+            font-variant-numeric: tabular-nums;
+            font-weight: 700;
+            letter-spacing: -.045em;
+            line-height: 1.05;
+            white-space: nowrap;
+        }
+
+        .main-time { font-size: clamp(2.5rem, 5vw, 3.7rem); }
+        .sub-time { font-size: 1.75rem; }
+        .ms { color: #c3cfe4; font-size: .57em; }
+
+        .timer-actions { padding: 18px 24px; }
+
+        .start-page {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px 12px;
+            min-height: 42px;
+            margin-bottom: 14px;
+        }
+
+        .setting-label { color: var(--muted); font-size: .85rem; font-weight: 700; }
+
+        .settings-area {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 3px;
+            margin: 0;
+            padding: 3px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: #f0f3f9;
+        }
+
+        .radio-label {
+            position: relative;
+            display: flex;
+            cursor: pointer;
+        }
+
+        .radio-label input {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+        }
+
+        .radio-label span {
+            display: grid;
+            place-items: center;
+            min-height: 34px;
+            padding-inline: 10px;
+            border-radius: 7px;
+            color: var(--muted);
+            font-size: .85rem;
+            font-weight: 700;
+        }
+
+        .radio-label input:checked + span {
+            background: var(--surface);
+            color: #2744b3;
+            box-shadow: 0 1px 4px rgb(34 54 99 / 16%);
+        }
+
+        .radio-label input:focus-visible + span, button:focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: 2px;
+        }
+
+        .start-page-value {
+            border-radius: 8px;
+            padding: 6px 10px;
+            background: #edf1ff;
+            color: #2744b3;
+            font-size: .85rem;
+        }
+
+        .controls {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            min-height: 42px;
+            padding: 7px 12px;
+            border: 1px solid transparent;
+            border-radius: 9px;
+            background: var(--surface);
+            color: var(--text);
+            font-size: .88rem;
+            font-weight: 700;
+            cursor: pointer;
+            text-align: center;
+        }
+
+        .btn-primary {
+            grid-column: 1 / -1;
+            min-height: 54px;
+            background: var(--primary);
+            color: white;
+            font-size: 1.05rem;
+        }
+
+        .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+        .btn-secondary { border-color: var(--border); }
+        .btn-secondary:hover:not(:disabled) { background: #edf1f9; }
+        .btn-danger { border-color: var(--border); color: var(--danger); }
+        .btn-danger:hover:not(:disabled) { background: #fff0f0; }
+        .btn:disabled { opacity: .6; cursor: default; }
+        .icon { font-size: 1em; line-height: 1; }
+
+        .keyboard-hint {
+            margin-top: 12px;
+            color: var(--muted);
+            font-size: .76rem;
+            text-align: center;
+        }
+
+        kbd {
+            padding: 1px 5px;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            background: var(--background);
+            font-family: var(--numbers);
+        }
+
+        .log-container { grid-area: log; }
+
+        .panel-heading { padding: 14px 16px; }
+        .panel-heading h2 { font-size: 1rem; }
+        .log-actions .btn, .slide-navigation .btn { font-size: .82rem; }
+
+        .copy-msg {
+            padding: 0 16px 8px;
+            color: var(--muted);
+            font-size: .8rem;
+        }
+
+        .copy-msg:empty { display: none; }
+
+        .table-wrapper { max-height: 340px; overflow: auto; }
+
+        #logTable {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            font: .88rem var(--numbers);
+            text-align: left;
+            white-space: nowrap;
+        }
+
+        #logTable th {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            background: #f4f6fa;
+            color: var(--muted);
+            font: 700 .78rem 'Noto Sans JP', 'Yu Gothic UI', Meiryo, system-ui, sans-serif;
+        }
+
+        #logTable th, #logTable td { padding: 9px 12px; border-top: 1px solid #e9edf4; }
+        #logTable th:first-child, #logTable td:first-child { padding-left: 16px; }
+        #logTable td:first-child { color: #2744b3; font-weight: 700; }
+        #logTable tbody tr:nth-child(even) { background: #f8f9fc; }
+        #logTable .action-col { width: 1%; padding: 2px 12px; text-align: center; }
+
+        .log-empty {
+            padding: 34px 16px;
+            color: var(--muted);
+            font-size: .88rem;
+            text-align: center;
+        }
+
+        .btn-delete-row {
+            width: 34px;
+            height: 34px;
+            border: 0;
+            border-radius: 7px;
+            background: transparent;
+            color: var(--muted);
+            font-size: 1.25rem;
+            cursor: pointer;
+        }
+
+        .btn-delete-row:hover { background: #fff0f0; color: var(--danger); }
+
+        .slide-preview { grid-area: preview; position: sticky; top: 16px; }
+        .slide-viewport { position: relative; overflow: hidden; background: #e8ecf4; }
+        .slide-counter { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+
+        .slide-navigation {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 12px 16px;
+        }
+
+        .pptx-slide {
+            position: absolute;
+            inset: 0 auto auto 0;
+            overflow: hidden;
+            background: #fff;
+            color: #000;
+            font: 16px/1.15 'Yu Gothic', Meiryo, sans-serif;
+            text-align: left;
+            transform-origin: top left;
+        }
+
+        .pptx-object { position: absolute; }
+        .pptx-text { display: flex; flex-direction: column; min-height: 100%; }
+        .pptx-table { width: 100%; height: 100%; table-layout: fixed; font: inherit; }
+        .pptx-table td { border: 1px solid #fff; padding: 0; color: inherit; }
+
+        @media (max-width: 740px) {
+            .has-slides .workspace {
+                grid-template-areas: 'preview' 'timer' 'log';
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-rows: auto;
+            }
+
+            .slide-preview { position: static; }
+        }
+
+        @media (max-width: 700px) {
+            .container, .container.has-slides { width: calc(100% - 24px); padding-block: 18px; }
+            .app-header { margin-bottom: 14px; }
+            .workspace { grid-template-areas: 'timer' 'log'; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+            .timer-card, .timer-actions { padding-inline: 16px; }
+        }
+
+        @media (pointer: coarse) {
+            .keyboard-hint { display: none; }
+        }
+    </style>
+</head>
+<body>
+
+<main class="container">
+    <header class="app-header">
+        <h1 class="app-title"><span class="app-icon" aria-hidden="true"></span>スライド時間記録タイマー</h1>
+        <div class="slide-tools">
+            <input id="slideFile" type="file" accept=".pptx" hidden>
+            <button id="openSlides" type="button" class="btn btn-secondary">PowerPointを開く</button>
+            <button id="closeSlides" type="button" class="btn btn-secondary" hidden>資料を閉じる</button>
+        </div>
+        <p id="slideMessage" class="slide-message" role="status"></p>
+    </header>
+
+    <div class="workspace">
+        <section id="slidePreview" class="slide-preview" aria-labelledby="previewTitle" hidden>
+            <div class="panel-heading">
+                <h2 id="previewTitle">スライドプレビュー</h2>
+                <span id="slideCounter" class="slide-counter" aria-live="polite"></span>
+            </div>
+            <div id="slideViewport" class="slide-viewport" aria-label="現在のスライド"></div>
+            <nav class="slide-navigation" aria-label="スライド移動">
+                <button id="previousSlide" type="button" class="btn btn-secondary">← 前へ</button>
+                <button id="browseNextSlide" type="button" class="btn btn-secondary">次へ →</button>
+            </nav>
+        </section>
+
+        <section class="timer-panel" aria-label="タイマー">
+            <div class="timer-card">
+                <div class="timer-heading" aria-live="polite">
+                    <span id="statusIndicator" class="status-indicator">待機中</span>
+                    <span class="current-page">計測ページ <strong id="currentPage">—</strong></span>
+                </div>
+                <div class="time-group">
+                    <span class="label">経過時間</span>
+                    <div id="totalTimeDisplay" class="main-time">00:00<span class="ms">.00</span></div>
+                </div>
+                <div class="time-group">
+                    <span class="label">現在のスライド時間</span>
+                    <div id="lapTimeDisplay" class="sub-time">00:00<span class="ms">.00</span></div>
+                </div>
+            </div>
+            <div class="timer-actions">
+                <div class="start-page">
+                    <span id="startPageLabel" class="setting-label">開始ページ</span>
+                    <fieldset id="settingsArea" class="settings-area" aria-labelledby="startPageLabel">
+                        <label class="radio-label">
+                            <input type="radio" name="startPage" value="0" checked>
+                            <span>0ページ（表紙）</span>
+                        </label>
+                        <label class="radio-label">
+                            <input type="radio" name="startPage" value="1">
+                            <span>1ページ</span>
+                        </label>
+                    </fieldset>
+                    <strong id="startPageValue" class="start-page-value" hidden></strong>
+                </div>
+                <div class="controls">
+                    <button id="mainBtn" type="button" class="btn btn-primary" onclick="app.handleMainAction()">
+                        <span class="icon" aria-hidden="true">▶</span> スタート
+                    </button>
+                    <button id="pauseBtn" type="button" class="btn btn-secondary" onclick="app.togglePause()" disabled>
+                        <span class="icon" aria-hidden="true">Ⅱ</span> 一時停止
+                    </button>
+                    <button id="resetBtn" type="button" class="btn btn-danger" onclick="app.reset()" disabled>
+                        <span class="icon" aria-hidden="true">↺</span> リセット
+                    </button>
+                </div>
+                <p class="keyboard-hint"><kbd>Space</kbd> で開始・記録・再開</p>
+            </div>
+        </section>
+
+        <section class="log-container" aria-labelledby="logTitle">
+            <div class="panel-heading">
+                <h2 id="logTitle">記録ログ</h2>
+                <div class="log-actions">
+                    <button id="copyBtn" type="button" class="btn btn-secondary" onclick="app.copyLog()" disabled>ログをコピー</button>
+                </div>
+            </div>
+            <p id="copyMsg" class="copy-msg" role="status"></p>
+            <div class="table-wrapper">
+                <table id="logTable" aria-labelledby="logTitle">
+                    <thead>
+                        <tr>
+                            <th scope="col">ページ</th>
+                            <th scope="col">累計</th>
+                            <th scope="col">スライド時間</th>
+                            <th scope="col" class="action-col">削除</th>
+                        </tr>
+                    </thead>
+                    <tbody id="logBody"></tbody>
+                </table>
+            </div>
+            <p id="logEmpty" class="log-empty">スライドを記録すると、ここに表示されます。</p>
+        </section>
+    </div>
+</main>
+
+<script src="pptx-preview.js"></script>
+<script>
+/**
+ * Stopwatch Logic
+ * 時間計算に関するロジック
+ */
+class Stopwatch {
+    constructor() {
+        this.startTime = 0;
+        this.elapsedTime = 0; // 停止中に保持された経過時間
+        this.isRunning = false;
+    }
+
+    start() {
+        if (!this.isRunning) {
+            this.startTime = Date.now();
+            this.isRunning = true;
+        }
+    }
+
+    stop() {
+        if (this.isRunning) {
+            this.elapsedTime += Date.now() - this.startTime;
+            this.isRunning = false;
+        }
+    }
+
+    reset() {
+        this.startTime = 0;
+        this.elapsedTime = 0;
+        this.isRunning = false;
+    }
+
+    getTime() {
+        if (this.isRunning) {
+            return this.elapsedTime + (Date.now() - this.startTime);
+        }
+        return this.elapsedTime;
+    }
+
+    addTime(ms) {
+        if (this.isRunning) {
+            this.startTime -= ms;
+        } else {
+            this.elapsedTime += ms;
+        }
+    }
+}
+
+/**
+ * Application Logic
+ * UI操作とアプリケーションの状態管理
+ */
+class PresentationApp {
+    constructor() {
+        // Stopwatches
+        this.totalTimer = new Stopwatch();
+        this.lapTimer = new Stopwatch();
+        
+        // State
+        this.startPage = null;
+        this.pageIndex = 0;
+        this.logs = [];
+        this.rafId = null;
+        this.deck = null;
+        this.slideIndex = 0;
+        this.slideUrls = [];
+        this.renderVersion = 0;
+        this.loadingDeck = false;
+        this.finished = false;
+
+        // UI Elements
+        this.ui = {
+            total: document.getElementById('totalTimeDisplay'),
+            lap: document.getElementById('lapTimeDisplay'),
+            status: document.getElementById('statusIndicator'),
+            currentPage: document.getElementById('currentPage'),
+            mainBtn: document.getElementById('mainBtn'),
+            pauseBtn: document.getElementById('pauseBtn'),
+            resetBtn: document.getElementById('resetBtn'),
+            settings: document.getElementById('settingsArea'),
+            startPageValue: document.getElementById('startPageValue'),
+            logBody: document.getElementById('logBody'),
+            logEmpty: document.getElementById('logEmpty'),
+            copyBtn: document.getElementById('copyBtn'),
+            copyMsg: document.getElementById('copyMsg'),
+            container: document.querySelector('.container'),
+            file: document.getElementById('slideFile'),
+            openSlides: document.getElementById('openSlides'),
+            closeSlides: document.getElementById('closeSlides'),
+            preview: document.getElementById('slidePreview'),
+            viewport: document.getElementById('slideViewport'),
+            slideMessage: document.getElementById('slideMessage'),
+            slideCounter: document.getElementById('slideCounter'),
+            previousSlide: document.getElementById('previousSlide'),
+            browseNextSlide: document.getElementById('browseNextSlide')
+        };
+        this.ui.openSlides.addEventListener('click', () => this.ui.file.click());
+        this.ui.file.addEventListener('change', () => {
+            const file = this.ui.file.files[0];
+            this.ui.file.value = '';
+            if (file) this.openDeck(file);
+        });
+        this.ui.closeSlides.addEventListener('click', () => this.closeDeck());
+        this.ui.settings.addEventListener('change', () => this.updateSlideCounter());
+        this.ui.previousSlide.addEventListener('click', () => this.showSlide(this.slideIndex - 1));
+        this.ui.browseNextSlide.addEventListener('click', () => this.showSlide(this.slideIndex + 1));
+        new ResizeObserver(() => this.fitSlide()).observe(this.ui.viewport);
+    }
+
+    async openDeck(file) {
+        if (!this.ui.resetBtn.disabled || this.loadingDeck) return;
+        this.loadingDeck = true;
+        this.updateSlideControls();
+        this.setSlideMessage('読み込み中…');
+        try {
+            if (!/\.pptx$/i.test(file.name)) throw new Error('Expected .pptx');
+            const deck = await PptxPreview.open(file);
+            this.deck = deck;
+            this.deckName = file.name;
+            this.ui.container.classList.add('has-slides');
+            this.ui.preview.hidden = false;
+            this.ui.viewport.style.aspectRatio = deck.width + ' / ' + deck.height;
+            await this.showSlide(0);
+        } catch (error) {
+            console.error(error);
+            this.setSlideMessage('PowerPointを開けませんでした。暗号化されていない .pptx を選んでください。', true);
+        } finally {
+            this.loadingDeck = false;
+            this.updateSlideControls();
+        }
+    }
+
+    closeDeck() {
+        if (!this.ui.resetBtn.disabled || this.loadingDeck) return;
+        this.renderVersion++;
+        this.releaseSlide();
+        this.deck = null;
+        this.deckName = '';
+        this.slideIndex = 0;
+        this.ui.preview.hidden = true;
+        this.ui.container.classList.remove('has-slides');
+        this.setSlideMessage('');
+        this.updateSlideControls();
+        this.ui.openSlides.focus();
+    }
+
+    setSlideMessage(message, error = false) {
+        this.ui.slideMessage.textContent = message;
+        this.ui.slideMessage.dataset.error = String(error);
+    }
+
+    async showSlide(index) {
+        if (!this.deck || index < 0 || index >= this.deck.slides.length) return;
+        const version = ++this.renderVersion;
+        this.slideIndex = index;
+        this.updateSlideCounter();
+        this.ui.viewport.setAttribute('aria-busy', 'true');
+        this.updateSlideControls();
+        try {
+            const { stage, urls } = await this.deck.render(index);
+            if (version !== this.renderVersion) {
+                urls.forEach(url => URL.revokeObjectURL(url));
+                return;
+            }
+            this.releaseSlide();
+            this.slideUrls = urls;
+            this.ui.viewport.append(stage);
+            this.fitSlide();
+            this.setSlideMessage(this.deckName);
+        } catch (error) {
+            if (version !== this.renderVersion) return;
+            console.error(error);
+            this.releaseSlide();
+            this.setSlideMessage('スライド ' + (index + 1) + ' を表示できませんでした。', true);
+        } finally {
+            if (version === this.renderVersion) this.ui.viewport.setAttribute('aria-busy', 'false');
+        }
+    }
+
+    get selectedStartPage() {
+        return this.ui.settings.querySelector('input:checked');
+    }
+
+    updateSlideCounter() {
+        if (!this.deck) return;
+        const startPage = this.startPage ?? Number(this.selectedStartPage.value);
+        this.ui.slideCounter.textContent = `P${startPage + this.slideIndex} ・ 全${this.deck.slides.length}枚`;
+    }
+
+    releaseSlide() {
+        this.ui.viewport.replaceChildren();
+        this.slideUrls.forEach(url => URL.revokeObjectURL(url));
+        this.slideUrls = [];
+    }
+
+    fitSlide() {
+        const stage = this.ui.viewport.firstElementChild;
+        if (stage && this.deck) {
+            stage.style.transform = 'scale(' + this.ui.viewport.clientWidth / this.deck.width + ')';
+        }
+    }
+
+    updateSlideControls() {
+        const started = !this.ui.resetBtn.disabled;
+        const canBrowse = !!this.deck && !this.loadingDeck && (!started || this.finished);
+        this.ui.openSlides.disabled = started || this.loadingDeck;
+        this.ui.closeSlides.hidden = !this.deck;
+        this.ui.closeSlides.disabled = started || this.loadingDeck;
+        this.ui.previousSlide.disabled = !canBrowse || this.slideIndex === 0;
+        this.ui.browseNextSlide.disabled = !canBrowse || this.slideIndex >= (this.deck?.slides.length ?? 0) - 1;
+        this.ui.mainBtn.disabled = this.loadingDeck || this.finished;
+    }
+
+    get isLastSlide() {
+        return !!this.deck && this.slideIndex === this.deck.slides.length - 1;
+    }
+
+    // --- Format Helpers ---
+    formatTime(ms, withMs = true) {
+        const totalSec = Math.floor(ms / 1000);
+        const m = Math.floor(totalSec / 60).toString().padStart(2, '0');
+        const s = (totalSec % 60).toString().padStart(2, '0');
+        
+        if (!withMs) return `${m}:${s}`;
+
+        const milli = Math.floor((ms % 1000) / 10).toString().padStart(2, '0');
+        return `${m}:${s}<span class="ms">.${milli}</span>`;
+    }
+
+    formatTimeForLog(ms) {
+        const totalSec = Math.floor(ms / 1000);
+        const m = Math.floor(totalSec / 60).toString().padStart(2, '0');
+        const s = (totalSec % 60).toString().padStart(2, '0');
+        return `${m}:${s}`;
+    }
+
+    // --- Core Actions ---
+
+    handleMainAction() {
+        if (this.loadingDeck || this.finished) return;
+        if (this.ui.resetBtn.disabled) {
+            this.start();
+        } else if (this.totalTimer.isRunning) {
+            this.recordLap();
+        } else {
+            this.resume();
+        }
+    }
+
+    start() {
+        const selectedPage = this.selectedStartPage;
+        this.startPage = Number(selectedPage.value);
+        this.pageIndex = this.startPage + (this.deck ? this.slideIndex : 0);
+
+        this.totalTimer.start();
+        this.lapTimer.start();
+
+        this.ui.startPageValue.textContent = selectedPage.nextElementSibling.textContent;
+        this.ui.startPageValue.hidden = false;
+        this.ui.settings.hidden = true;
+        this.ui.resetBtn.disabled = false;
+        this.updateSlideControls();
+        this.updateButtonState('running');
+        this.updateStatus('計測中', 'recording');
+        
+        this.loop();
+    }
+
+    resume() {
+        this.totalTimer.start();
+        this.lapTimer.start();
+        this.updateButtonState('running');
+        this.updateStatus('計測中', 'recording');
+        this.loop();
+    }
+
+    togglePause() {
+        if (this.ui.pauseBtn.disabled || !this.totalTimer.isRunning) return;
+        this.totalTimer.stop();
+        this.lapTimer.stop();
+        cancelAnimationFrame(this.rafId);
+        this.updateButtonState('paused');
+        this.updateStatus('一時停止中', 'paused');
+        this.ui.mainBtn.focus();
+        this.loop();
+    }
+
+    recordLap() {
+        const currentTotal = this.totalTimer.getTime();
+        const currentLap = this.lapTimer.getTime();
+
+        this.logs.push({
+            pageNum: this.pageIndex,
+            pageStr: `P${this.pageIndex}`,
+            totalStr: this.formatTimeForLog(currentTotal),
+            lapStr: this.formatTimeForLog(currentLap),
+            rawLap: currentLap,
+            rawTotal: currentTotal
+        });
+
+        this.renderLogs();
+
+        if (this.isLastSlide) {
+            this.totalTimer.stop();
+            this.lapTimer.stop();
+            cancelAnimationFrame(this.rafId);
+            this.finished = true;
+            this.updateButtonState('finished');
+            this.updateSlideControls();
+            this.updateStatus('計測終了', '');
+            this.loop();
+            return;
+        }
+
+        this.pageIndex++;
+        this.lapTimer.reset();
+        this.lapTimer.start();
+
+        if (this.deck) this.showSlide(this.slideIndex + 1);
+        this.updateButtonState('running');
+        this.updateStatus('計測中', 'recording');
+    }
+
+    deleteLog(index) {
+        if (index < 0 || index >= this.logs.length) return;
+        if (this.deck) {
+            this.logs.splice(index, 1);
+            this.renderLogs();
+            return;
+        }
+
+        const deletedLog = this.logs[index];
+        const msToMerge = deletedLog.rawLap;
+
+        if (index === this.logs.length - 1) {
+            this.logs.splice(index, 1);
+            this.lapTimer.addTime(msToMerge); 
+        } else {
+            const nextLog = this.logs[index + 1];
+            nextLog.rawLap += msToMerge;
+            nextLog.lapStr = this.formatTimeForLog(nextLog.rawLap);
+            this.logs.splice(index, 1);
+        }
+
+        for (let i = index; i < this.logs.length; i++) {
+            this.logs[i].pageNum -= 1;
+            this.logs[i].pageStr = `P${this.logs[i].pageNum}`;
+        }
+
+        this.pageIndex--;
+        this.renderLogs();
+        
+        this.updateCurrentPage();
+    }
+
+    renderLogs() {
+        const hasLogs = this.logs.length > 0;
+        this.ui.logEmpty.hidden = hasLogs;
+        this.ui.copyBtn.disabled = !hasLogs;
+        this.ui.logBody.replaceChildren();
+        for (let i = this.logs.length - 1; i >= 0; i--) {
+            const logData = this.logs[i];
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td>${logData.pageStr}</td>
+                <td>${logData.totalStr}</td>
+                <td><strong>${logData.lapStr}</strong></td>
+                <td class="action-col">
+                    <button class="btn-delete-row" onclick="app.deleteLog(${i})" aria-label="${logData.pageStr}の記録を削除" title="${this.deck ? '記録を削除' : '削除して詰める'}">×</button>
+                </td>
+            `;
+            this.ui.logBody.appendChild(row);
+        }
+    }
+
+    reset() {
+        this.totalTimer.reset();
+        this.lapTimer.reset();
+        cancelAnimationFrame(this.rafId);
+
+        this.startPage = null;
+        this.pageIndex = 0;
+        this.logs = [];
+        this.finished = false;
+        this.renderLogs();
+        
+        this.ui.total.innerHTML = this.formatTime(0);
+        this.ui.lap.innerHTML = this.formatTime(0);
+        
+        this.ui.startPageValue.hidden = true;
+        this.ui.settings.hidden = false;
+        this.ui.copyMsg.textContent = '';
+        this.ui.resetBtn.disabled = true;
+        
+        this.updateButtonState('init');
+        this.updateStatus('待機中', '');
+        if (this.deck) this.showSlide(0);
+        this.updateSlideControls();
+    }
+
+    loop() {
+        const total = this.totalTimer.getTime();
+        const lap = this.lapTimer.getTime();
+
+        this.ui.total.innerHTML = this.formatTime(total);
+        this.ui.lap.innerHTML = this.formatTime(lap);
+
+        if (this.totalTimer.isRunning) {
+            this.rafId = requestAnimationFrame(() => this.loop());
+        }
+    }
+
+    updateStatus(text, className) {
+        this.ui.status.textContent = text;
+        this.ui.status.className = 'status-indicator';
+        if (className) this.ui.status.classList.add(`status-${className}`);
+        this.updateCurrentPage();
+    }
+
+    updateCurrentPage() {
+        this.ui.currentPage.textContent = this.ui.resetBtn.disabled ? '—' : `P${this.pageIndex}`;
+    }
+
+    updateButtonState(state) {
+        const main = this.ui.mainBtn;
+        const pause = this.ui.pauseBtn;
+
+        pause.disabled = state !== 'running';
+
+        if (state === 'init') {
+            main.innerHTML = '<span class="icon" aria-hidden="true">▶</span> スタート';
+        } else if (state === 'running') {
+            main.innerHTML = this.isLastSlide
+                ? '<span class="icon" aria-hidden="true">■</span> 記録して終了'
+                : '<span class="icon" aria-hidden="true">→</span> 記録して次へ';
+        } else if (state === 'finished') {
+            main.textContent = '計測終了';
+        } else if (state === 'paused') {
+            main.innerHTML = '<span class="icon" aria-hidden="true">▶</span> 再開';
+        }
+    }
+
+    async copyLog() {
+        if (this.logs.length === 0) return;
+        
+        // ヘッダー
+        let text = "ページ\t累計\tスライド時間\n";
+        
+        this.logs.forEach(l => {
+            // ページ番号の桁数に関わらずタブ2つで統一
+            const separator = '\t\t';
+            text += `${l.pageStr}${separator}${l.totalStr}\t${l.lapStr}\n`;
+        });
+
+        try {
+            await navigator.clipboard.writeText(text);
+            this.setCopyMessage('コピーしました');
+        } catch {
+            this.setCopyMessage('ログをコピーできませんでした');
+        }
+    }
+
+    setCopyMessage(message) {
+        this.ui.copyMsg.textContent = message;
+        clearTimeout(this.copyMessageTimeout);
+        this.copyMessageTimeout = setTimeout(() => {
+            this.ui.copyMsg.textContent = '';
+        }, 2500);
+    }
+}
+
+const app = new PresentationApp();
+
+document.addEventListener('keydown', (e) => {
+    if (e.code !== 'Space' || e.altKey || e.ctrlKey || e.metaKey) return;
+    const control = e.target.closest?.('button, input, textarea, select, a[href], [contenteditable]');
+    if (control && control !== app.ui.mainBtn) return;
+    e.preventDefault();
+    if (!e.repeat) app.handleMainAction();
+});
+
+</script>
+</body>
+</html>
